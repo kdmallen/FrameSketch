@@ -27,7 +27,7 @@ If something fails, note what you clicked and what happened. A screenshot of the
 
 ## Review a clip
 
-1. Create a project and upload an MP4, WebM, MOV, or M4V video. Set the source frame rate to match your clip; the default is 24 fps.
+1. Create a project and upload an MP4, WebM, MOV, M4V, or GIF file. For video, set the source frame rate to match your clip. GIFs use their embedded frame delays and are sampled at the selected review rate. The default is 24 fps.
 2. Step with the previous/next frame buttons, keyboard arrows, or scrub the timeline ruler. On touch devices, use the large Scrub video slider to scrub; drag the filmstrip to scroll. Increase timeline zoom to see individual numbered frames and their thumbnails.
 3. Draw with a mouse, touch, or Apple Pencil. Two-finger tap on the canvas undoes a drawing stroke. Pressure changes line width on devices that report it. Sketches are specific to the selected frame. Use brush, eraser, color, brush size, undo, and redo.
 4. Add layers, click their name to rename, hide/show, lock/unlock, and change opacity. Swipe a sketch layer left to reveal Delete, then tap and confirm. The last layer shows Clear instead; it clears that layer’s drawings across the video and keeps the layer. The eraser affects only the active layer.
@@ -70,7 +70,7 @@ Open **Crop / Slice** in the player header. Crop fields are percentages of the o
 
 ## Media and storage limitations
 
-- New projects use uploaded video files only. Link import and GIF upload are deferred. Previously saved projects and backups can still be opened without deleting their data.
+- New projects accept video and GIF uploads. GIF projects support playback, frame stepping, sketching, PNG frame export, and project backups. Video export and Crop / Slice require a video source.
 - Safari codec support varies. H.264 video with AAC audio in an MP4 container is the safest iPad format. An unsupported file gives a recoverable attach-media screen. DRM and live streams are not supported.
 - Video frame stepping uses timestamps and the manually selected source fps. Variable-frame-rate video is sampled at that rate, not decoded into original frame indices. Convert variable-frame-rate footage to constant frame rate when original-frame accuracy is essential.
 - Waveforms are decoded from the video's audio and displayed inside the timeline. No separate audio layer is created. Silent/unsupported audio produce an explicit unavailable label, not a fabricated waveform. Large audio files (over 120 MB) skip waveform decoding to limit memory use.

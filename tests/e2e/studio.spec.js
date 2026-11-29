@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
 const sample = async (page) => {
   await page.goto("/");
@@ -87,26 +88,62 @@ test("upload workflow and frame export", async ({ page }) => {
   await page.locator("#export-frame").click();
   expect((await d).suggestedFilename()).toContain("frame-0.png");
 });
-test("new projects offer video uploads only and reject GIF files", async ({
+test("GIF upload supports playback, sketches, PNG export, and project backups", async ({
   page,
 }) => {
   await page.goto("/");
   await page.locator("#new-project").click();
-  await page.locator("#project-name").fill("Upload review");
-  await expect(page.locator("#tab-link")).toHaveCount(0);
-  await expect(page.locator("#media-link")).toHaveCount(0);
+  await page.locator("#project-name").fill("GIF review");
+  await expect(page.locator("#media-file")).toHaveAttribute("accept", /image\/gif/);
   await page.locator("#create-submit").click();
-  await expect(page.locator("#create-error")).toHaveText(
-    "Choose a video first.",
-  );
+  await expect(page.locator("#create-error")).toHaveText("Choose a video or GIF first.");
   await page.locator("#media-file").setInputFiles("tests/fixtures/motion.gif");
   await page.locator("#create-submit").click();
-  await expect(page.locator("#create-error")).toContainText(
-    "Choose a video file",
-  );
-  await page.locator("#media-file").setInputFiles("public/sample.mp4");
-  await page.locator("#create-submit").click();
   await expect(page.locator("#viewer-state")).toHaveText("READY TO REVIEW");
+  await expect(page.locator("#wave-status")).toHaveText("GIF · No audio");
+  const canvas = page.locator("#gif-canvas");
+  const firstFrame = await canvas.evaluate((element) => element.toDataURL());
+  await page.locator("#play").click();
+  await expect.poll(() => canvas.evaluate((element) => element.toDataURL())).not.toBe(firstFrame);
+  await page.locator("#prev").click();
+  await draw(page);
+  await expect(page.locator("#annotated-count")).toHaveText("1");
+
+  const png = page.waitForEvent("download");
+  await page.locator("#export-frame").click();
+  expect((await png).suggestedFilename()).toMatch(/\.png$/);
+  const backup = page.waitForEvent("download");
+  await page.locator("#export").click();
+  const backupPath = await (await backup).path();
+  await page.locator("#back-home").click();
+  await expect(page.locator(".type-tag")).toHaveText("GIF");
+  await page.locator("#import-file").setInputFiles({
+    name: "GIF review.framesketch",
+    mimeType: "application/json",
+    buffer: await readFile(backupPath),
+  });
+  await expect(canvas).toBeVisible();
+  await expect(page.locator("#annotated-count")).toHaveText("1");
+});
+test("replacing a video with a GIF preserves the project and validates the upload", async ({ page }) => {
+  await sample(page);
+  await draw(page);
+  await page.locator("#attach").click();
+  await page.locator("#media-file").setInputFiles({
+    name: "invalid.gif",
+    mimeType: "image/gif",
+    buffer: Buffer.from("invalid GIF"),
+  });
+  await page.locator("#create-submit").click();
+  await expect(page.locator("#create-error")).toHaveText("Choose a valid GIF file.");
+  await page.locator("#media-file").setInputFiles("tests/fixtures/motion.gif");
+  await page.locator("#create-submit").click();
+  await expect(page.locator("#gif-canvas")).toBeVisible();
+  await expect(page.locator("#annotated-count")).toHaveText("1");
+  await page.locator("#back-home").click();
+  await expect(page.locator(".type-tag")).toHaveText("GIF");
+  await page.locator(".card-preview").click();
+  await expect(page.locator("#gif-canvas")).toBeVisible();
 });
 test("iPad landscape and portrait layouts remain usable", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });

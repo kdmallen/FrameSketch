@@ -297,12 +297,12 @@ function modal(content, wide = false) {
 }
 function createDialog(attach = false) {
   const el = modal(
-    `<div class="eyebrow">${attach ? "REVIEW-READY FOOTAGE" : "SOMETHING WORTH A CLOSER LOOK"}</div><h2>${attach ? "Attach a video" : "New project"}<span class="brand-dot">.</span></h2><p>${attach ? "Attach the video file to enable frame controls and sketching." : "Bring in a video and make it your canvas."}</p><form id="create-form">${attach ? "" : `<label>Project name<input id="project-name" required maxlength="100" placeholder="e.g. Walk cycle study"/></label>`}<div id="upload-panel"><label class="dropzone" id="dropzone">${icon("upload", 30)}<strong id="file-label">Choose a video</strong><span>Tap to browse, or drop a file here</span><small>MP4, WebM, MOV · H.264 MP4 recommended for iPad Safari</small><input hidden type="file" id="media-file" accept="video/*,.webm,.mp4,.mov,.m4v"/></label></div><label class="source-fps-label">Source frame rate<select id="create-fps" aria-label="Project frame rate">${[12, 15, 23.976, 24, 25, 29.97, 30, 50, 59.94, 60].map((n) => `<option value="${n}" ${n === (attach ? fps : 24) ? "selected" : ""}>${n} fps</option>`).join("")}</select><small>Match your clip for accurate frame stepping.</small></label><div id="create-error" class="form-error" role="alert"></div><button class="primary full" id="create-submit" type="submit">${attach ? "Attach video" : "Create project"} ${icon("arrow", 17)}</button><p class="storage-caption">Saved on this device. Export a backup before clearing Safari data.</p></form>`,
+    `<div class="eyebrow">${attach ? "REVIEW-READY FOOTAGE" : "SOMETHING WORTH A CLOSER LOOK"}</div><h2>${attach ? "Attach media" : "New project"}<span class="brand-dot">.</span></h2><p>${attach ? "Attach a video or GIF to enable frame controls and sketching." : "Bring in a video or GIF and make it your canvas."}</p><form id="create-form">${attach ? "" : `<label>Project name<input id="project-name" required maxlength="100" placeholder="e.g. Walk cycle study"/></label>`}<div id="upload-panel"><label class="dropzone" id="dropzone">${icon("upload", 30)}<strong id="file-label">Choose a video or GIF</strong><span>Tap to browse, or drop a file here</span><small>MP4, WebM, MOV, GIF · H.264 MP4 recommended for iPad Safari</small><input hidden type="file" id="media-file" accept="video/*,image/gif,.webm,.mp4,.mov,.m4v,.gif"/></label></div><label class="source-fps-label">Source frame rate<select id="create-fps" aria-label="Project frame rate">${[12, 15, 23.976, 24, 25, 29.97, 30, 50, 59.94, 60].map((n) => `<option value="${n}" ${n === (attach ? fps : 24) ? "selected" : ""}>${n} fps</option>`).join("")}</select><small>Set the review frame rate for videos and GIFs.</small></label><div id="create-error" class="form-error" role="alert"></div><button class="primary full" id="create-submit" type="submit">${attach ? "Attach media" : "Create project"} ${icon("arrow", 17)}</button><p class="storage-caption">Saved on this device. Export a backup before clearing Safari data.</p></form>`,
   );
   let file = null;
   const selectFile = (f) => {
     file = f;
-    $("#file-label").textContent = f?.name || "Choose a video";
+    $("#file-label").textContent = f?.name || "Choose a video or GIF";
   };
   $("#media-file").onchange = (e) => selectFile(e.target.files[0]);
   $("#dropzone").ondragover = (e) => {
@@ -318,22 +318,27 @@ function createDialog(attach = false) {
     const submit = $("#create-submit");
     submit.disabled = true;
     try {
+      const selectedFile = file;
+      if (!selectedFile) throw new Error("Choose a video or GIF first.");
+      const isGIF = selectedFile.type === "image/gif" || /\.gif$/i.test(selectedFile.name);
+      if (
+        !isGIF &&
+        !selectedFile.type.startsWith("video/") &&
+        !/\.(mp4|webm|mov|m4v)$/i.test(selectedFile.name)
+      )
+        throw new Error("Choose a video or GIF file.");
       const p = attach
         ? structuredClone(project)
         : newProject($("#project-name").value.trim() || "Untitled project");
       p.fps = +$("#create-fps").value;
-      if (!file) throw new Error("Choose a video first.");
-      if (
-        file.type === "image/gif" ||
-        /\.gif$/i.test(file.name) ||
-        (!file.type.startsWith("video/") &&
-          !/\.(mp4|webm|mov|m4v)$/i.test(file.name))
-      )
-        throw new Error(
-          "Choose a video file (MP4, WebM or MOV). GIFs and links are not supported for new projects.",
-        );
-      await storage.saveMedia(p.id, file);
-      p.media = { type: "file", name: file.name, kind: "video" };
+      const media = isGIF ? selectedFile.slice(0, selectedFile.size, "image/gif") : selectedFile;
+      const decodedGIF = isGIF ? await decodeGIF(media) : null;
+      if (!el.isConnected) return;
+      if (attach) {
+        pause();
+        await persist(true);
+      }
+      p.media = { type: "file", name: selectedFile.name, kind: isGIF ? "gif" : "video" };
       if (attach) {
         delete p.clipRanges;
         delete p.editOriginal;
@@ -345,11 +350,11 @@ function createDialog(attach = false) {
         p.a = null;
         p.b = null;
       }
-      await storage.saveProject(p);
+      await storage.saveProjectMedia(p, media);
       el.remove();
-      await openProject(p.id);
+      await openProject(p.id, { saveCurrent: !attach, decodedGIF });
     } catch (err) {
-      $("#create-error") && ($("#create-error").textContent = err.message);
+      if (el.isConnected) $("#create-error").textContent = err.message;
       submit.disabled = false;
     }
   };
@@ -384,8 +389,8 @@ function deleteDialog(id) {
     await home();
   };
 }
-async function openProject(id) {
-  if (project) await persist(true);
+async function openProject(id, { saveCurrent = true, decodedGIF = null } = {}) {
+  if (saveCurrent && project) await persist(true);
   cleanup();
   const token = routeToken;
   const list = await storage.listProjects();
@@ -415,8 +420,8 @@ async function openProject(id) {
       showSocial();
       return;
     }
-    if (!source) throw new Error("Attach a video to start reviewing.");
-    if (project.media.kind === "gif") await loadGIF(source, token);
+    if (!source) throw new Error("Attach media to start reviewing.");
+    if (project.media.kind === "gif") await loadGIF(source, token, decodedGIF);
     else await loadVideo(source, token);
   } catch (e) {
     if (token !== routeToken) return;
@@ -424,7 +429,7 @@ async function openProject(id) {
   }
 }
 function renderEditor() {
-  app.innerHTML = `<div class="editor-shell"><header class="editor-header"><button id="back-home" class="brand compact" title="Back to projects">${icon("logo", 28)}</button><span class="header-divider"></span><button id="breadcrumbs" class="text-button">Projects ${icon("arrow", 13)}</button><button id="rename-project" class="project-name">${esc(project.name)} ${icon("pencil", 13)}</button><span class="save-chip">${icon("check", 13)} <span id="save-status">Saved on this device</span></span><div class="header-actions"><button id="attach" class="text-button">${icon("upload", 16)} Replace video</button><button id="export" class="secondary">${icon("download", 16)} Export project</button>${button("help", "Quick guide", "help")}</div></header><div class="editor-body"><aside class="drawing-tools"><div class="tool-group">${button("brush", "Brush (D)", "brush", "selected")}${button("eraser", "Eraser (F)", "eraser")}</div><div class="tool-divider"></div><label class="color-control" title="Brush color"><input id="color" type="color" value="${color}" aria-label="Brush color"/><span style="background:${color}"></span></label><div class="swatches">${["#d3fa84", "#ff7c78", "#a9baff", "#ffffff"].map((c) => `<button data-color="${c}" style="--swatch:${c}" title="Use ${c}" aria-label="Use ${c}"></button>`).join("")}</div><div class="tool-divider"></div><label class="size-control"><span id="size-label">${brushSize}</span><input id="brush-size" aria-label="Brush size" type="range" min="1" max="40" value="${brushSize}"/></label><span class="tool-caption">SIZE</span><div class="tool-divider"></div>${button("undo", "Undo drawing (Ctrl/⌘ Z)", "undo")}<span class="tool-caption">UNDO</span>${button("redo", "Redo drawing (Ctrl/⌘ Shift Z)", "redo")}<span class="tool-caption">REDO</span><div class="tool-spacer"></div>${button("download", "Export current frame", "export-frame")}</aside><main class="review-main"><div class="viewer-topline"><span>${icon("film", 14)} <span id="media-name">${esc(project.media?.name?.split("/").pop() || "Video")}</span></span><div><span class="live-dot"></span><span id="viewer-state">LOADING MEDIA</span></div></div><div class="viewer" id="viewer"><div class="media-stage" id="media-stage"><video id="video" playsinline preload="auto"></video><canvas id="gif-canvas" hidden></canvas><canvas id="drawing-canvas"></canvas></div><div class="viewer-loading" id="viewer-loading"><span class="spinner"></span><span>Preparing your canvas…</span></div><div class="frame-badge" id="frame-badge">FRAME <b>0000</b></div><div class="viewer-zoom"><button id="zoom-out" aria-label="Zoom viewer out">−</button><span id="zoom-label">Fit</span><button id="zoom-in" aria-label="Zoom viewer in">+</button><button id="fit" aria-label="Fit video">${icon("expand", 14)}</button></div></div><div class="transport"><div class="transport-left"><span class="timecode" id="timecode">00:00:00:00</span><span class="transport-separator"></span><label class="fps-label"><select id="fps" aria-label="Source frame rate">${[12, 15, 23.976, 24, 25, 29.97, 30, 50, 59.94, 60].map((n) => `<option value="${n}" ${fps === n ? "selected" : ""}>${n} fps</option>`).join("")}</select></label></div><div class="play-controls">${button("prev", "Previous frame (←)", "prev")}${button("play", "Play / pause (Space)", "play", "play-button")}${button("next", "Next frame (→)", "next")}</div><div class="transport-right">${button("volume", "Mute audio", "mute")}<input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Audio volume"/><span id="total-frames">— frames</span></div></div><section class="timeline-section"><div class="timeline-header"><div class="timeline-title">${icon("film", 16)} Timeline <span id="timeline-duration">—</span></div><div class="timeline-actions"><button id="mark-a" class="marker-button" title="Set range start to current frame (A)">A <span id="a-label">IN</span></button><button id="mark-b" class="marker-button" title="Set range end to current frame (B)">B <span id="b-label">OUT</span></button><button id="clear-range" class="text-button small" title="Clear A–B range">Reset</button><span class="transport-separator"></span>${button("loop", "Toggle loop", "loop", project.loop ? "selected" : "")}${button("marker", "Highlight current frame (M)", "highlight")}<span class="transport-separator"></span><span class="zoom-caption">−</span><input id="timeline-zoom" type="range" min="1" max="32" value="${timelineZoom}" aria-label="Timeline zoom"/><span class="zoom-caption">+</span></div></div><label class="touch-scrubber">Scrub video<input id="touch-scrub" type="range" min="0" max="${Math.max(0, frameCount - 1)}" value="${frame}" step="1" aria-label="Scrub video frames"/></label><div id="timeline-scroll" class="timeline-scroll"><div id="timeline-track" class="timeline-track"><div id="ruler" class="ruler"></div><div class="filmstrip" id="filmstrip"></div><canvas id="waveform" height="42"></canvas><div id="range-overlay" class="range-overlay"></div><div id="markers" class="markers"></div><div id="playhead" class="playhead"><div class="playhead-tab"></div></div></div></div><div class="timeline-footer"><span id="frame-position">Frame 0 / —</span><span id="wave-status">Preparing waveform</span><span>Drag to scrub <span class="tiny-dot"></span> Zoom for individual frames</span></div></section></main><aside class="layers-panel"><div class="layers-heading"><h3>Sketch layers</h3>${button("plus", "Add sketch layer", "add-layer")}</div><p class="layers-caption">A little clarity, frame by frame.</p><div id="layer-list" class="layer-list"></div><div class="layer-settings" id="layer-settings"></div><div class="layer-note">${icon("brush", 24)}<p>Every frame is a fresh canvas.</p><span>Sketches stay on the frame<br>where you draw them.</span></div><div class="review-summary"><span class="eyebrow">REVIEW NOTES</span><div><span id="annotated-count">0</span> annotated frames</div><button id="next-note" class="text-button">Next annotated frame ${icon("arrow", 14)}</button></div></aside></div><footer class="editor-footer"><span><span class="live-dot"></span> <span id="tool-status">Brush</span> <span class="footer-hint">· Draw with touch, Pencil or mouse</span></span><span id="selection-status">Sketch 01</span><span>FRAMESKETCH <span class="brand-dot">/</span> REVIEW STUDIO</span></footer></div>`;
+  app.innerHTML = `<div class="editor-shell"><header class="editor-header"><button id="back-home" class="brand compact" title="Back to projects">${icon("logo", 28)}</button><span class="header-divider"></span><button id="breadcrumbs" class="text-button">Projects ${icon("arrow", 13)}</button><button id="rename-project" class="project-name">${esc(project.name)} ${icon("pencil", 13)}</button><span class="save-chip">${icon("check", 13)} <span id="save-status">Saved on this device</span></span><div class="header-actions"><button id="attach" class="text-button">${icon("upload", 16)} Replace media</button><button id="export" class="secondary">${icon("download", 16)} Export project</button>${button("help", "Quick guide", "help")}</div></header><div class="editor-body"><aside class="drawing-tools"><div class="tool-group">${button("brush", "Brush (D)", "brush", "selected")}${button("eraser", "Eraser (F)", "eraser")}</div><div class="tool-divider"></div><label class="color-control" title="Brush color"><input id="color" type="color" value="${color}" aria-label="Brush color"/><span style="background:${color}"></span></label><div class="swatches">${["#d3fa84", "#ff7c78", "#a9baff", "#ffffff"].map((c) => `<button data-color="${c}" style="--swatch:${c}" title="Use ${c}" aria-label="Use ${c}"></button>`).join("")}</div><div class="tool-divider"></div><label class="size-control"><span id="size-label">${brushSize}</span><input id="brush-size" aria-label="Brush size" type="range" min="1" max="40" value="${brushSize}"/></label><span class="tool-caption">SIZE</span><div class="tool-divider"></div>${button("undo", "Undo drawing (Ctrl/⌘ Z)", "undo")}<span class="tool-caption">UNDO</span>${button("redo", "Redo drawing (Ctrl/⌘ Shift Z)", "redo")}<span class="tool-caption">REDO</span><div class="tool-spacer"></div>${button("download", "Export current frame", "export-frame")}</aside><main class="review-main"><div class="viewer-topline"><span>${icon("film", 14)} <span id="media-name">${esc(project.media?.name?.split("/").pop() || "Video")}</span></span><div><span class="live-dot"></span><span id="viewer-state">LOADING MEDIA</span></div></div><div class="viewer" id="viewer"><div class="media-stage" id="media-stage"><video id="video" playsinline preload="auto"></video><canvas id="gif-canvas" hidden></canvas><canvas id="drawing-canvas"></canvas></div><div class="viewer-loading" id="viewer-loading"><span class="spinner"></span><span>Preparing your canvas…</span></div><div class="frame-badge" id="frame-badge">FRAME <b>0000</b></div><div class="viewer-zoom"><button id="zoom-out" aria-label="Zoom viewer out">−</button><span id="zoom-label">Fit</span><button id="zoom-in" aria-label="Zoom viewer in">+</button><button id="fit" aria-label="Fit video">${icon("expand", 14)}</button></div></div><div class="transport"><div class="transport-left"><span class="timecode" id="timecode">00:00:00:00</span><span class="transport-separator"></span><label class="fps-label"><select id="fps" aria-label="Source frame rate">${[12, 15, 23.976, 24, 25, 29.97, 30, 50, 59.94, 60].map((n) => `<option value="${n}" ${fps === n ? "selected" : ""}>${n} fps</option>`).join("")}</select></label></div><div class="play-controls">${button("prev", "Previous frame (←)", "prev")}${button("play", "Play / pause (Space)", "play", "play-button")}${button("next", "Next frame (→)", "next")}</div><div class="transport-right">${button("volume", "Mute audio", "mute")}<input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Audio volume"/><span id="total-frames">— frames</span></div></div><section class="timeline-section"><div class="timeline-header"><div class="timeline-title">${icon("film", 16)} Timeline <span id="timeline-duration">—</span></div><div class="timeline-actions"><button id="mark-a" class="marker-button" title="Set range start to current frame (A)">A <span id="a-label">IN</span></button><button id="mark-b" class="marker-button" title="Set range end to current frame (B)">B <span id="b-label">OUT</span></button><button id="clear-range" class="text-button small" title="Clear A–B range">Reset</button><span class="transport-separator"></span>${button("loop", "Toggle loop", "loop", project.loop ? "selected" : "")}${button("marker", "Highlight current frame (M)", "highlight")}<span class="transport-separator"></span><span class="zoom-caption">−</span><input id="timeline-zoom" type="range" min="1" max="32" value="${timelineZoom}" aria-label="Timeline zoom"/><span class="zoom-caption">+</span></div></div><label class="touch-scrubber">Scrub video<input id="touch-scrub" type="range" min="0" max="${Math.max(0, frameCount - 1)}" value="${frame}" step="1" aria-label="Scrub video frames"/></label><div id="timeline-scroll" class="timeline-scroll"><div id="timeline-track" class="timeline-track"><div id="ruler" class="ruler"></div><div class="filmstrip" id="filmstrip"></div><canvas id="waveform" height="42"></canvas><div id="range-overlay" class="range-overlay"></div><div id="markers" class="markers"></div><div id="playhead" class="playhead"><div class="playhead-tab"></div></div></div></div><div class="timeline-footer"><span id="frame-position">Frame 0 / —</span><span id="wave-status">Preparing waveform</span><span>Drag to scrub <span class="tiny-dot"></span> Zoom for individual frames</span></div></section></main><aside class="layers-panel"><div class="layers-heading"><h3>Sketch layers</h3>${button("plus", "Add sketch layer", "add-layer")}</div><p class="layers-caption">A little clarity, frame by frame.</p><div id="layer-list" class="layer-list"></div><div class="layer-settings" id="layer-settings"></div><div class="layer-note">${icon("brush", 24)}<p>Every frame is a fresh canvas.</p><span>Sketches stay on the frame<br>where you draw them.</span></div><div class="review-summary"><span class="eyebrow">REVIEW NOTES</span><div><span id="annotated-count">0</span> annotated frames</div><button id="next-note" class="text-button">Next annotated frame ${icon("arrow", 14)}</button></div></aside></div><footer class="editor-footer"><span><span class="live-dot"></span> <span id="tool-status">Brush</span> <span class="footer-hint">· Draw with touch, Pencil or mouse</span></span><span id="selection-status">Sketch 01</span><span>FRAMESKETCH <span class="brand-dot">/</span> REVIEW STUDIO</span></footer></div>`;
   video = $("#video");
   $("#back-home").onclick = home;
   $("#breadcrumbs").onclick = home;
@@ -605,7 +610,7 @@ function renderEditor() {
 function showMediaError(message) {
   mediaLoaded = false;
   $("#viewer-loading").innerHTML =
-    `${icon("film", 36)}<strong>Let’s get your footage ready</strong><p>${esc(message)}</p><button id="error-attach" class="primary">${icon("upload", 18)} Attach a video</button>`;
+    `${icon("film", 36)}<strong>Let’s get your footage ready</strong><p>${esc(message)}</p><button id="error-attach" class="primary">${icon("upload", 18)} Attach media</button>`;
   $("#error-attach").onclick = () => createDialog(true);
   $("#viewer-state").textContent = "MEDIA UNAVAILABLE";
   $("#wave-status").textContent = "Waveform unavailable";
@@ -704,28 +709,41 @@ async function loadVideo(source, token) {
   generateThumbnails(token);
   makeWaveform(source, token);
 }
-async function loadGIF(source, token) {
-  const res = await fetch(source);
-  if (!res.ok)
-    throw new Error("Could not download GIF. Upload the file instead.");
-  const buffer = await res.arrayBuffer();
-  if (buffer.byteLength > 80 * 1024 * 1024)
-    throw new Error(
-      "This GIF is too large to decode safely. Convert it to MP4.",
-    );
+async function decodeGIF(blob) {
+  if (blob.size > 80 * 1024 * 1024)
+    throw new Error("This GIF is too large to decode safely. Convert it to MP4.");
+  const buffer = await blob.arrayBuffer();
+  const signature = new TextDecoder().decode(buffer.slice(0, 6));
+  if (signature !== "GIF87a" && signature !== "GIF89a")
+    throw new Error("Choose a valid GIF file.");
+
   const parsed = parseGIF(buffer);
-  gif = decompressFrames(parsed, true);
-  if (!gif.length) throw new Error("The GIF has no frames.");
-  if (gif.length * parsed.lsd.width * parsed.lsd.height > 150000000)
-    throw new Error(
-      "This GIF is too large for frame review. Convert it to MP4.",
-    );
+  const { width, height } = parsed.lsd;
+  const images = parsed.frames.filter((frame) => frame.image);
+  if (!width || !height || !images.length)
+    throw new Error("The GIF has no displayable frames.");
+  const patchPixels = images.reduce((total, frame) => {
+    const { width, height } = frame.image.descriptor;
+    return total + width * height;
+  }, 0);
+  if (Math.max(patchPixels, images.length * width * height) > 150000000)
+    throw new Error("This GIF is too large for frame review. Convert it to MP4.");
+  return { width, height, frames: decompressFrames(parsed, true) };
+}
+async function loadGIF(source, token, decoded) {
+  if (!decoded) {
+    const res = await fetch(source);
+    if (!res.ok) throw new Error("Could not download GIF. Upload the file instead.");
+    decoded = await decodeGIF(await res.blob());
+  }
   if (token !== routeToken) return;
+  gif = decoded.frames;
+  gifRestore = null;
   gifCanvas = $("#gif-canvas");
   gifCanvas.hidden = false;
   video.hidden = true;
-  gifCanvas.width = parsed.lsd.width;
-  gifCanvas.height = parsed.lsd.height;
+  gifCanvas.width = decoded.width;
+  gifCanvas.height = decoded.height;
   let t = 0;
   gifTimes = gif.map((f) => {
     const start = t;
@@ -739,6 +757,8 @@ async function loadGIF(source, token) {
   readyMedia();
   $("#wave-status").textContent = "GIF · No audio";
   $("#mute").disabled = true;
+  $("#export-video").disabled = true;
+  $("#video-edits").disabled = true;
   $("#volume").disabled = true;
   const preview = document.createElement("canvas");
   preview.width = 160;
